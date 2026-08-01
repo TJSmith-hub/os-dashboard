@@ -16,7 +16,15 @@ pub fn run() {
             use std::sync::Arc;
             use std::time::Duration;
 
-            let cfg = Config::load_from(&crate::commands::config_dir()).unwrap_or_default();
+            let cfg = match Config::load_from(&crate::commands::config_dir()) {
+                Ok(cfg) => cfg,
+                Err(e) => {
+                    // Startup continues on defaults by design, but the user's edited
+                    // settings are being ignored — that must not be silent.
+                    eprintln!("config error, falling back to defaults: {e}");
+                    Config::default()
+                }
+            };
             let handle = Arc::new(app.handle().clone());
 
             let interval_for = |key: &str, default_ms: u64| {

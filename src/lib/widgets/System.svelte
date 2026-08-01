@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
+  import { snapshotStore } from "$lib/snapshot-store.svelte";
   import Unavailable from "./Unavailable.svelte";
 
   type SystemData = {
@@ -10,29 +10,25 @@
     uptime_secs: number;
   };
 
-  let snap = $state<Snapshot<SystemData> | null>(null);
-
-  $effect(() => {
-    const un = subscribeSnapshot<SystemData>("system", (s) => (snap = s));
-    return () => { un.then((f) => f()); };
-  });
+  const store = snapshotStore<SystemData>("system");
 
   const gib = (b: number) => (b / 1024 ** 3).toFixed(1);
 </script>
 
-{#if !snap}
+{#if !store.current}
   <Unavailable widget="system" message="waiting…" />
-{:else if snap.status === "unavailable"}
-  <Unavailable widget="system" message={snap.message} />
+{:else if store.current.status === "unavailable"}
+  <Unavailable widget="system" message={store.current.message} />
 {:else}
+  {@const data = store.current.data}
   <div class="system">
-    <div class="row"><span>CPU</span><b>{snap.data.cpu_percent.toFixed(0)}%</b></div>
+    <div class="row"><span>CPU</span><b>{data.cpu_percent.toFixed(0)}%</b></div>
     <div class="row">
       <span>RAM</span>
-      <b>{gib(snap.data.mem_used_bytes)} / {gib(snap.data.mem_total_bytes)} GiB</b>
+      <b>{gib(data.mem_used_bytes)} / {gib(data.mem_total_bytes)} GiB</b>
     </div>
     <div class="cores">
-      {#each snap.data.per_core as core}
+      {#each data.per_core as core}
         <i class="core" style="height: {Math.max(2, core)}%"></i>
       {/each}
     </div>

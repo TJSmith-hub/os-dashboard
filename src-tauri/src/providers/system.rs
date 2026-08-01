@@ -78,6 +78,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cpu_usage_is_computed_by_diffing_successive_samples() {
+        let mut p = SystemProvider::new(Duration::from_secs(1));
+
+        // Prime the first sample: sysinfo needs a prior measurement to diff against.
+        let _ = p.poll().await.unwrap();
+
+        // Burn CPU on several threads for longer than sysinfo's minimum interval,
+        // so the next sample cannot legitimately read zero.
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    let start = std::time::Instant::now();
+                    let mut acc: u64 = 0;
+                    while start.elapsed() < sysinfo::MINIMUM_CPU_UPDATE_INTERVAL * 3 {
+                        acc = acc.wrapping_add(start.elapsed().subsec_nanos() as u64);
+                    }
+                    acc
+                })
+            })
+            .collect();
+        for t in threads {
+            let _ = t.join();
+        }
+
+        let v = p.poll().await.unwrap();
+        let cpu = v["cpu_percent"].as_f64().unwrap();
+        assert!(
+            cpu > 0.0,
+            "cpu_percent was {cpu} after deliberately loading the CPU — the provider is \
+             probably rebuilding its System instance each poll instead of reusing one, \
+             which makes every reading zero"
+        );
+    }
+
+    #[tokio::test]
     async fn memory_is_reported_in_bytes_and_used_does_not_exceed_total() {
         let mut p = SystemProvider::new(Duration::from_secs(1));
         let v = p.poll().await.unwrap();

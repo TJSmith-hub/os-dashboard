@@ -1789,19 +1789,13 @@ mod tests {
                 }
                 assert!(v["gpu_percent"].as_u64().unwrap() <= 100);
                 assert!(v["vram_used_bytes"].as_u64().unwrap() <= v["vram_total_bytes"].as_u64().unwrap());
+
+                // A discrete GPU idles above 1 W and never draws 10 kW; catches
+                // a missing /1000 conversion, which would land in the thousands.
+                let w = v["power_watts"].as_f64().unwrap();
+                assert!((1.0..1000.0).contains(&w), "power_watts looks unconverted: {w}");
             }
             Err(e) => assert!(e.is_permanent(), "absent GPU must be permanent, got {e:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn power_is_converted_from_milliwatts_to_watts() {
-        let mut p = GpuProvider::new(Duration::from_secs(1));
-        if let Ok(v) = p.poll().await {
-            let w = v["power_watts"].as_f64().unwrap();
-            // A discrete GPU idles above 1 W and never draws 10 kW; catches a
-            // missing /1000 conversion, which would land in the thousands.
-            assert!((1.0..1000.0).contains(&w), "power_watts looks unconverted: {w}");
         }
     }
 }
@@ -1902,7 +1896,7 @@ pub mod gpu;
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard/src-tauri && cargo test gpu'
 ```
 
-Expected: PASS, 3 tests. If NVML fails to load inside the container, install the driver library there: `distrobox enter os-dash -- sudo dnf install -y libnvidia-ml`. The host driver is exposed into distrobox automatically; the container only needs the userspace library.
+Expected: PASS, 2 tests. If NVML fails to load inside the container, install the driver library there: `distrobox enter os-dash -- sudo dnf install -y libnvidia-ml`. The host driver is exposed into distrobox automatically; the container only needs the userspace library.
 
 - [ ] **Step 6: Spawn the provider**
 

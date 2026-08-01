@@ -1,6 +1,9 @@
 pub mod error;
 pub mod config;
 pub mod commands;
+pub mod backoff;
+pub mod bus;
+pub mod providers;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

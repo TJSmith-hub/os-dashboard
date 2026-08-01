@@ -46,11 +46,14 @@ os-dashboard/
 │        ├─ audio/{mod.rs, linux.rs, windows.rs}
 │        ├─ media/{mod.rs, linux.rs, windows.rs}
 │        └─ discord/{mod.rs, codec.rs, conn.rs}
-├─ src/
-│  ├─ main.ts
-│  ├─ App.svelte                  grid renderer
-│  ├─ lib/{registry.ts, grid.ts, snapshots.ts}
-│  └─ widgets/*.svelte            one per widget key + Unavailable.svelte
+├─ src/                           SvelteKit in SPA mode (adapter-static, ssr = false)
+│  ├─ app.html
+│  ├─ routes/
+│  │  ├─ +layout.ts               scaffold: disables SSR
+│  │  └─ +page.svelte             grid renderer — the whole dashboard
+│  └─ lib/
+│     ├─ {registry.ts, grid.ts, snapshots.ts}
+│     └─ widgets/*.svelte         one per widget key + Unavailable.svelte
 └─ docs/superpowers/{specs,plans}/
 ```
 
@@ -101,7 +104,8 @@ rm -rf /tmp/tauri-scaffold
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard && npm install'
 ```
 
-Verify: `ls src-tauri/Cargo.toml src/App.svelte` succeeds.
+Verify: `ls src-tauri/Cargo.toml src/routes/+page.svelte` succeeds. (The current `svelte-ts`
+template is SvelteKit-based, so there is no flat `src/App.svelte`.)
 
 - [ ] **Step 4: Configure the window as a fullscreen dashboard**
 
@@ -583,8 +587,15 @@ git commit -m "feat: config and layout loading with defaults and get_layout comm
 ### Task 3: Grid renderer and clock widget
 
 **Files:**
-- Create: `src/lib/grid.ts`, `src/lib/registry.ts`, `src/lib/grid.test.ts`, `src/lib/registry.test.ts`, `src/widgets/Clock.svelte`, `src/widgets/Unavailable.svelte`
-- Modify: `src/App.svelte`, `package.json`, `vite.config.ts`
+- Create: `src/lib/grid.ts`, `src/lib/registry.ts`, `src/lib/grid.test.ts`, `src/lib/registry.test.ts`, `src/lib/widgets/Clock.svelte`, `src/lib/widgets/Unavailable.svelte`
+- Modify: `src/routes/+page.svelte`, `vite.config.js`
+- Delete: `src/lib/smoke.test.ts` (Task 1's placeholder, superseded by these real tests)
+
+**SvelteKit note:** the scaffold produced by `create-tauri-app` is SvelteKit in SPA mode
+(`adapter-static`, `export const ssr = false` in `src/routes/+layout.ts`). There is no
+`src/App.svelte`; the root page is `src/routes/+page.svelte`. Use the `$lib` alias
+(`$lib/grid`, `$lib/registry`, `$lib/snapshots`) rather than relative paths when importing
+out of `src/lib/` — it resolves from anywhere and survives files moving between routes.
 
 **Interfaces:**
 - Consumes: `get_layout` command from Task 2, returning `WidgetSlot[]`
@@ -593,21 +604,21 @@ git commit -m "feat: config and layout loading with defaults and get_layout comm
   - `slotStyle(slot: WidgetSlot): string` — returns a CSS `grid-area` declaration
   - `widgetRegistry: Record<string, Component>` and `resolveWidget(key: string)` returning the component or the `Unavailable` fallback
 
-- [ ] **Step 1: Add the test runner**
+- [ ] **Step 1: Finish the test runner setup**
+
+Task 1 already added `vitest` and the `"test": "vitest run"` script, and left a placeholder
+at `src/lib/smoke.test.ts`. Two things remain: a DOM environment for the component import in
+`registry.test.ts`, and removing the placeholder.
 
 ```bash
-distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard && npm install -D vitest @testing-library/svelte jsdom'
+distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard && npm install -D jsdom'
+rm src/lib/smoke.test.ts
 ```
 
-Add to `package.json` `"scripts"`:
+Add to `vite.config.js`, inside the object returned by `defineConfig`, as a sibling of
+`plugins` and `server`:
 
-```json
-"test": "vitest run"
-```
-
-Add to `vite.config.ts`, inside the exported config object:
-
-```ts
+```js
 test: {
   environment: "jsdom",
 },
@@ -647,7 +658,7 @@ Create `src/lib/registry.test.ts`:
 ```ts
 import { describe, it, expect } from "vitest";
 import { resolveWidget, widgetRegistry } from "./registry";
-import Unavailable from "../widgets/Unavailable.svelte";
+import Unavailable from "./widgets/Unavailable.svelte";
 
 describe("resolveWidget", () => {
   it("returns the registered component for a known key", () => {
@@ -694,7 +705,7 @@ export function slotStyle(slot: WidgetSlot): string {
 }
 ```
 
-Create `src/widgets/Unavailable.svelte`:
+Create `src/lib/widgets/Unavailable.svelte`:
 
 ```svelte
 <script lang="ts">
@@ -719,7 +730,7 @@ Create `src/widgets/Unavailable.svelte`:
 </style>
 ```
 
-Create `src/widgets/Clock.svelte`:
+Create `src/lib/widgets/Clock.svelte`:
 
 ```svelte
 <script lang="ts">
@@ -747,8 +758,8 @@ Create `src/lib/registry.ts`:
 
 ```ts
 import type { Component } from "svelte";
-import Clock from "../widgets/Clock.svelte";
-import Unavailable from "../widgets/Unavailable.svelte";
+import Clock from "./widgets/Clock.svelte";
+import Unavailable from "./widgets/Unavailable.svelte";
 
 /**
  * Widget key -> component. Adding a widget is one import and one entry here.
@@ -773,13 +784,13 @@ Expected: PASS, 5 tests.
 
 - [ ] **Step 6: Render the grid**
 
-Replace `src/App.svelte` entirely:
+Replace `src/routes/+page.svelte` entirely:
 
 ```svelte
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { slotStyle, type WidgetSlot } from "./lib/grid";
-  import { resolveWidget } from "./lib/registry";
+  import { slotStyle, type WidgetSlot } from "$lib/grid";
+  import { resolveWidget } from "$lib/registry";
 
   let slots = $state<WidgetSlot[]>([]);
   let loadError = $state<string | null>(null);
@@ -1436,7 +1447,7 @@ git commit -m "feat: Provider trait, backoff, snapshot event bus, and mock mode"
 ### Task 5: System provider and widget
 
 **Files:**
-- Create: `src-tauri/src/providers/system.rs`, `src/widgets/System.svelte`
+- Create: `src-tauri/src/providers/system.rs`, `src/lib/widgets/System.svelte`
 - Modify: `src-tauri/src/providers/mod.rs`, `src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src/lib/registry.ts`
 
 **Interfaces:**
@@ -1636,11 +1647,11 @@ Note: `Config` does not derive `Default` via the derive macro — it has a hand-
 
 - [ ] **Step 7: Add the widget**
 
-Create `src/widgets/System.svelte`:
+Create `src/lib/widgets/System.svelte`:
 
 ```svelte
 <script lang="ts">
-  import { subscribeSnapshot, type Snapshot } from "../lib/snapshots";
+  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
   import Unavailable from "./Unavailable.svelte";
 
   type SystemData = {
@@ -1693,7 +1704,7 @@ Create `src/widgets/System.svelte`:
 In `src/lib/registry.ts`, add the import and the map entry:
 
 ```ts
-import System from "../widgets/System.svelte";
+import System from "./widgets/System.svelte";
 ```
 
 ```ts
@@ -1732,7 +1743,7 @@ git commit -m "feat: system provider and CPU/RAM widget, bus wired into the app"
 ### Task 6: GPU provider and widget
 
 **Files:**
-- Create: `src-tauri/src/providers/gpu.rs`, `src/widgets/Gpu.svelte`
+- Create: `src-tauri/src/providers/gpu.rs`, `src/lib/widgets/Gpu.svelte`
 - Modify: `src-tauri/src/providers/mod.rs`, `src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src/lib/registry.ts`
 
 **Interfaces:**
@@ -1911,11 +1922,11 @@ spawn_provider_loop(
 
 - [ ] **Step 7: Add the widget**
 
-Create `src/widgets/Gpu.svelte`:
+Create `src/lib/widgets/Gpu.svelte`:
 
 ```svelte
 <script lang="ts">
-  import { subscribeSnapshot, type Snapshot } from "../lib/snapshots";
+  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
   import Unavailable from "./Unavailable.svelte";
 
   type GpuData = {
@@ -1967,7 +1978,7 @@ Create `src/widgets/Gpu.svelte`:
 In `src/lib/registry.ts`:
 
 ```ts
-import Gpu from "../widgets/Gpu.svelte";
+import Gpu from "./widgets/Gpu.svelte";
 ```
 
 ```ts
@@ -1994,7 +2005,7 @@ git commit -m "feat: NVML GPU provider and widget"
 ### Task 7: Audio provider, volume commands, and widget
 
 **Files:**
-- Create: `src-tauri/src/providers/audio/mod.rs`, `src-tauri/src/providers/audio/linux.rs`, `src-tauri/src/providers/audio/windows.rs`, `src/widgets/Audio.svelte`
+- Create: `src-tauri/src/providers/audio/mod.rs`, `src-tauri/src/providers/audio/linux.rs`, `src-tauri/src/providers/audio/windows.rs`, `src/lib/widgets/Audio.svelte`
 - Modify: `src-tauri/src/providers/mod.rs`, `src-tauri/src/commands.rs`, `src-tauri/src/lib.rs`, `src/lib/registry.ts`
 
 **Interfaces:**
@@ -2369,12 +2380,12 @@ failing to carry the template's narrowing into the closure. Hoist `const d = sna
 into a local inside the `{:else}` block and use `d` in the handlers. The same applies to
 the Media and Discord widgets in later tasks.
 
-Create `src/widgets/Audio.svelte`:
+Create `src/lib/widgets/Audio.svelte`:
 
 ```svelte
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { subscribeSnapshot, type Snapshot } from "../lib/snapshots";
+  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
   import Unavailable from "./Unavailable.svelte";
 
   type SinkInfo = { name: string; description: string };
@@ -2449,7 +2460,7 @@ Create `src/widgets/Audio.svelte`:
 In `src/lib/registry.ts`:
 
 ```ts
-import Audio from "../widgets/Audio.svelte";
+import Audio from "./widgets/Audio.svelte";
 ```
 
 ```ts
@@ -2476,7 +2487,7 @@ git commit -m "feat: audio provider with volume, mute, and output switching"
 ### Task 8: Media provider and widget
 
 **Files:**
-- Create: `src-tauri/src/providers/media/mod.rs`, `src-tauri/src/providers/media/linux.rs`, `src-tauri/src/providers/media/windows.rs`, `src/widgets/Media.svelte`
+- Create: `src-tauri/src/providers/media/mod.rs`, `src-tauri/src/providers/media/linux.rs`, `src-tauri/src/providers/media/windows.rs`, `src/lib/widgets/Media.svelte`
 - Modify: `src-tauri/src/providers/mod.rs`, `src-tauri/src/commands.rs`, `src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src/lib/registry.ts`
 
 **Interfaces:**
@@ -2920,12 +2931,12 @@ spawn_provider_loop(
 
 - [ ] **Step 9: Add the widget**
 
-Create `src/widgets/Media.svelte`:
+Create `src/lib/widgets/Media.svelte`:
 
 ```svelte
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { subscribeSnapshot, type Snapshot } from "../lib/snapshots";
+  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
   import Unavailable from "./Unavailable.svelte";
 
   type MediaData = {
@@ -2997,7 +3008,7 @@ Create `src/widgets/Media.svelte`:
 In `src/lib/registry.ts`:
 
 ```ts
-import Media from "../widgets/Media.svelte";
+import Media from "./widgets/Media.svelte";
 ```
 
 ```ts
@@ -3026,7 +3037,7 @@ git commit -m "feat: MPRIS media provider with transport controls"
 ### Task 9: Weather provider and widget
 
 **Files:**
-- Create: `src-tauri/src/providers/weather.rs`, `src/widgets/Weather.svelte`
+- Create: `src-tauri/src/providers/weather.rs`, `src/lib/widgets/Weather.svelte`
 - Modify: `src-tauri/src/providers/mod.rs`, `src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src/lib/registry.ts`
 
 **Interfaces:**
@@ -3373,11 +3384,11 @@ spawn_provider_loop(
 
 - [ ] **Step 8: Add the widget**
 
-Create `src/widgets/Weather.svelte`:
+Create `src/lib/widgets/Weather.svelte`:
 
 ```svelte
 <script lang="ts">
-  import { subscribeSnapshot, type Snapshot } from "../lib/snapshots";
+  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
   import Unavailable from "./Unavailable.svelte";
 
   type DailyEntry = { date: string; min: number; max: number; code: number; label: string };
@@ -3446,7 +3457,7 @@ Create `src/widgets/Weather.svelte`:
 In `src/lib/registry.ts`:
 
 ```ts
-import Weather from "../widgets/Weather.svelte";
+import Weather from "./widgets/Weather.svelte";
 ```
 
 ```ts
@@ -3690,7 +3701,7 @@ git commit -m "feat: Discord IPC frame codec"
 ### Task 11: Discord connection, voice state, and widget
 
 **Files:**
-- Create: `src-tauri/src/providers/discord/conn.rs`, `src/widgets/Discord.svelte`
+- Create: `src-tauri/src/providers/discord/conn.rs`, `src/lib/widgets/Discord.svelte`
 - Modify: `src-tauri/src/providers/discord/mod.rs`, `src-tauri/src/commands.rs`, `src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src/lib/registry.ts`, `README.md`
 
 **Interfaces:**
@@ -4399,12 +4410,12 @@ spawn_provider_loop(
 
 - [ ] **Step 11: Add the widget**
 
-Create `src/widgets/Discord.svelte`:
+Create `src/lib/widgets/Discord.svelte`:
 
 ```svelte
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { subscribeSnapshot, type Snapshot } from "../lib/snapshots";
+  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
   import Unavailable from "./Unavailable.svelte";
 
   type Participant = {
@@ -4495,7 +4506,7 @@ Create `src/widgets/Discord.svelte`:
 In `src/lib/registry.ts`:
 
 ```ts
-import Discord from "../widgets/Discord.svelte";
+import Discord from "./widgets/Discord.svelte";
 ```
 
 ```ts

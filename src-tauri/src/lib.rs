@@ -51,6 +51,11 @@ pub fn run() {
                 handle.clone(),
             );
 
+            spawn_provider_loop(
+                Box::new(crate::providers::gpu::GpuProvider::new(interval_for("gpu", 1000))),
+                handle.clone(),
+            );
+
             Ok(())
         })
         .run(tauri::generate_context!())

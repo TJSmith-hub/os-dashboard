@@ -7,7 +7,7 @@ import { tick } from "svelte";
 // which does not flush a brand-new, never-yet-traversed root synchronously.
 // `$effect.root` itself is a rune and only works from a file the Svelte
 // compiler processes, so the root is created via `runInEffectRoot`, a helper
-// exported from `snapshot-store.svelte.ts` — this plain `.test.ts` file
+// exported from `effect-root.svelte.ts` — this plain `.test.ts` file
 // never needs to contain rune syntax itself.
 
 const subscribeSnapshot = vi.fn();
@@ -16,7 +16,8 @@ vi.mock("./snapshots", () => ({
   subscribeSnapshot: (...args: unknown[]) => subscribeSnapshot(...args),
 }));
 
-const { snapshotStore, runInEffectRoot } = await import("./snapshot-store.svelte");
+const { snapshotStore } = await import("./snapshot-store.svelte");
+const { runInEffectRoot } = await import("./effect-root.svelte");
 
 describe("snapshotStore", () => {
   beforeEach(() => {

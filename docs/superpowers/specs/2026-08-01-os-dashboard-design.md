@@ -5,12 +5,19 @@ Status: approved
 
 ## Purpose
 
-A fullscreen, glanceable system dashboard that runs on a spare monitor and shows — and controls
+A glanceable system dashboard that shows — and controls
 — the state of the machine it runs on: time, weather, CPU/RAM/GPU load, currently playing media,
 audio volume and output device, and the current Discord voice call.
 
 Runs on Linux and Windows from one codebase. Linux is built and tested first; Windows backends are
 designed in from the start but filled in later.
+
+## Revision, 2026-08-01
+
+Originally specced as a fullscreen kiosk on a spare monitor. Changed to an ordinary
+decorated, resizable window (1280x800) after seeing it run — the owner wanted to move it
+around. Nothing else in the design depends on the window mode; the grid fills whatever
+size it is given.
 
 ## Constraints and context
 

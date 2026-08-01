@@ -115,11 +115,11 @@ In `src-tauri/tauri.conf.json`, replace the `app.windows` array with:
 "windows": [
   {
     "title": "OS Dashboard",
-    "fullscreen": true,
-    "decorations": false,
+    "fullscreen": false,
+    "decorations": true,
     "resizable": true,
-    "width": 1920,
-    "height": 1080
+    "width": 1280,
+    "height": 800
   }
 ]
 ```

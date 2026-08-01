@@ -16,6 +16,15 @@ pub fn run() {
             use std::sync::Arc;
             use std::time::Duration;
 
+            // `setup` runs on the main thread with no Tokio runtime entered, so the
+            // `tokio::spawn` inside `spawn_provider_loop` would panic with "there is
+            // no reactor running". Enter Tauri's own runtime for the rest of this
+            // closure. The guard must stay alive until every spawn below has run.
+            // Deliberately not switching the bus to `tauri::async_runtime::spawn`:
+            // that would put provider loops on a different runtime from the one the
+            // bus tests drive, breaking their `start_paused` virtual clock.
+            let _rt_guard = tauri::async_runtime::handle().inner().enter();
+
             let cfg = match Config::load_from(&crate::commands::config_dir()) {
                 Ok(cfg) => cfg,
                 Err(e) => {

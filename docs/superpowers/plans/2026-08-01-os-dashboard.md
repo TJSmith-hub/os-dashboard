@@ -344,6 +344,29 @@ mod tests {
                 assert_eq!(file, "config.json");
                 assert!(!detail.is_empty());
             }
+            other => panic!("expected Malformed, got {other:?}"),
+        }
+        // The whole point of erroring instead of seeding: a typo in a
+        // hand-edited file must not cost the user their config.
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("config.json")).unwrap(),
+            "{ not json",
+            "a malformed config must never be overwritten with defaults",
+        );
+    }
+
+    #[test]
+    fn a_read_error_that_is_not_a_missing_file_is_reported_rather_than_seeded() {
+        let dir = tempdir().unwrap();
+        // A directory where a file is expected fails to read with something
+        // other than NotFound, so it must not take the seed path.
+        std::fs::create_dir(dir.path().join("config.json")).unwrap();
+        match Config::load_from(dir.path()).unwrap_err() {
+            ConfigError::Io { file, detail } => {
+                assert_eq!(file, "config.json");
+                assert!(!detail.is_empty());
+            }
+            other => panic!("expected Io, got {other:?}"),
         }
     }
 
@@ -467,6 +490,7 @@ impl Default for Layout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     Malformed { file: String, detail: String },
+    Io { file: String, detail: String },
 }
 
 impl std::fmt::Display for ConfigError {
@@ -475,30 +499,46 @@ impl std::fmt::Display for ConfigError {
             ConfigError::Malformed { file, detail } => {
                 write!(f, "{file} is malformed: {detail}")
             }
+            ConfigError::Io { file, detail } => {
+                write!(f, "{file} could not be read or written: {detail}")
+            }
         }
     }
 }
 
 /// Reads `dir/name`, or writes and returns `default` if it does not exist.
-/// A malformed file is an error — it is never silently overwritten, because
-/// that would destroy a user's hand-edited layout on a typo.
+///
+/// A malformed file is an error — it is never overwritten, because that would
+/// destroy a user's hand-edited layout on a typo. Only a genuinely absent file
+/// takes the seed path: any other read failure (permission denied, path is a
+/// directory) is reported rather than papered over with defaults, and a failed
+/// seed write is reported rather than returning a default the caller would
+/// wrongly believe had been persisted.
 fn load_or_seed<T>(dir: &Path, name: &str, default: T) -> Result<T, ConfigError>
 where
     T: Serialize + for<'de> Deserialize<'de>,
 {
     let path = dir.join(name);
+    let io_err = |e: std::io::Error| ConfigError::Io {
+        file: name.to_string(),
+        detail: e.to_string(),
+    };
+
     match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| ConfigError::Malformed {
             file: name.to_string(),
             detail: e.to_string(),
         }),
-        Err(_) => {
-            let _ = std::fs::create_dir_all(dir);
-            if let Ok(text) = serde_json::to_string_pretty(&default) {
-                let _ = std::fs::write(&path, text);
-            }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(dir).map_err(io_err)?;
+            let text = serde_json::to_string_pretty(&default).map_err(|e| ConfigError::Io {
+                file: name.to_string(),
+                detail: e.to_string(),
+            })?;
+            std::fs::write(&path, text).map_err(io_err)?;
             Ok(default)
         }
+        Err(e) => Err(io_err(e)),
     }
 }
 
@@ -529,7 +569,7 @@ pub mod config;
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard/src-tauri && cargo test config'
 ```
 
-Expected: PASS, 5 tests.
+Expected: PASS, 6 tests.
 
 - [ ] **Step 7: Expose the layout to the frontend**
 
@@ -573,7 +613,7 @@ and register the handler in the Tauri builder chain, before `.run(...)`:
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard/src-tauri && cargo test'
 ```
 
-Expected: PASS, 7 tests.
+Expected: PASS, 8 tests (2 error + 6 config).
 
 - [ ] **Step 9: Commit**
 
@@ -1216,7 +1256,7 @@ pub mod providers;
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard/src-tauri && cargo test'
 ```
 
-Expected: PASS, 14 tests (2 error + 5 config + 2 backoff + 5 bus).
+Expected: PASS, 15 tests (2 error + 6 config + 2 backoff + 5 bus).
 
 - [ ] **Step 12: Write the failing mock-provider tests**
 

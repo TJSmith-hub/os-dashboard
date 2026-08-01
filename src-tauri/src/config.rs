@@ -82,6 +82,7 @@ impl Default for Layout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     Malformed { file: String, detail: String },
+    Io { file: String, detail: String },
 }
 
 impl std::fmt::Display for ConfigError {
@@ -89,6 +90,9 @@ impl std::fmt::Display for ConfigError {
         match self {
             ConfigError::Malformed { file, detail } => {
                 write!(f, "{file} is malformed: {detail}")
+            }
+            ConfigError::Io { file, detail } => {
+                write!(f, "{file} read error: {detail}")
             }
         }
     }
@@ -107,12 +111,29 @@ where
             file: name.to_string(),
             detail: e.to_string(),
         }),
-        Err(_) => {
-            let _ = std::fs::create_dir_all(dir);
-            if let Ok(text) = serde_json::to_string_pretty(&default) {
-                let _ = std::fs::write(&path, text);
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                // File is missing; seed it with defaults
+                std::fs::create_dir_all(dir).map_err(|err| ConfigError::Io {
+                    file: name.to_string(),
+                    detail: err.to_string(),
+                })?;
+                let text = serde_json::to_string_pretty(&default).map_err(|err| ConfigError::Io {
+                    file: name.to_string(),
+                    detail: err.to_string(),
+                })?;
+                std::fs::write(&path, text).map_err(|err| ConfigError::Io {
+                    file: name.to_string(),
+                    detail: err.to_string(),
+                })?;
+                Ok(default)
+            } else {
+                // Read error that is not "file not found"
+                Err(ConfigError::Io {
+                    file: name.to_string(),
+                    detail: e.to_string(),
+                })
             }
-            Ok(default)
         }
     }
 }
@@ -168,6 +189,25 @@ mod tests {
                 assert_eq!(file, "config.json");
                 assert!(!detail.is_empty());
             }
+            other => panic!("expected Malformed, got {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("config.json")).unwrap(),
+            "{ not json",
+            "a malformed config must never be overwritten with defaults",
+        );
+    }
+
+    #[test]
+    fn a_read_error_that_is_not_a_missing_file_is_reported_rather_than_seeded() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("config.json")).unwrap();
+        match Config::load_from(dir.path()).unwrap_err() {
+            ConfigError::Io { file, detail } => {
+                assert_eq!(file, "config.json");
+                assert!(!detail.is_empty());
+            }
+            other => panic!("expected Io, got {other:?}"),
         }
     }
 

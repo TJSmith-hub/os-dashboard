@@ -8,6 +8,11 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async () => ({
   plugins: [sveltekit()],
 
+  // Under vitest, "svelte" otherwise resolves to its server bundle and mount()
+  // reports itself unavailable. Scoped to test runs so builds are unaffected.
+  // @ts-expect-error process is a nodejs global
+  resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
+
   test: {
     environment: "jsdom",
   },

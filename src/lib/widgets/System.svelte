@@ -1,6 +1,6 @@
 <script lang="ts">
   import { snapshotStore } from "$lib/snapshot-store.svelte";
-  import Unavailable from "./Unavailable.svelte";
+  import SnapshotGate from "./SnapshotGate.svelte";
 
   type SystemData = {
     cpu_percent: number;
@@ -15,25 +15,22 @@
   const gib = (b: number) => (b / 1024 ** 3).toFixed(1);
 </script>
 
-{#if !store.current}
-  <Unavailable widget="system" message="waiting…" />
-{:else if store.current.status === "unavailable"}
-  <Unavailable widget="system" message={store.current.message} />
-{:else}
-  {@const data = store.current.data}
-  <div class="system">
-    <div class="row"><span>CPU</span><b>{data.cpu_percent.toFixed(0)}%</b></div>
-    <div class="row">
-      <span>RAM</span>
-      <b>{gib(data.mem_used_bytes)} / {gib(data.mem_total_bytes)} GiB</b>
+<SnapshotGate widget="system" snapshot={store.current}>
+  {#snippet children(data)}
+    <div class="system">
+      <div class="row"><span>CPU</span><b>{data.cpu_percent.toFixed(0)}%</b></div>
+      <div class="row">
+        <span>RAM</span>
+        <b>{gib(data.mem_used_bytes)} / {gib(data.mem_total_bytes)} GiB</b>
+      </div>
+      <div class="cores">
+        {#each data.per_core as core}
+          <i class="core" style="height: {Math.max(2, core)}%"></i>
+        {/each}
+      </div>
     </div>
-    <div class="cores">
-      {#each data.per_core as core}
-        <i class="core" style="height: {Math.max(2, core)}%"></i>
-      {/each}
-    </div>
-  </div>
-{/if}
+  {/snippet}
+</SnapshotGate>
 
 <style>
   .system { display: flex; flex-direction: column; gap: 0.4rem; height: 100%; }

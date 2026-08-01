@@ -675,14 +675,21 @@ git commit -m "feat: config and layout loading with defaults and get_layout comm
 - Modify: `src/routes/+page.svelte`, `vite.config.js`
 - Delete: `src/lib/smoke.test.ts` (Task 1's placeholder, superseded by these real tests)
 
-**Widget pattern (established in Task 5, use it for every widget):** subscription and
-cleanup live in `snapshotStore` from `$lib/snapshot-store.svelte`, not inline in each
-component. A widget declares `const store = snapshotStore<XData>("key")` and branches on
-`store.current` being null / `"unavailable"` / ok. Do not hand-roll `$state` +
-`$effect` + `subscribeSnapshot` in a widget — that boilerplate was extracted precisely so
-six widgets could not each drop the unsubscribe. If TypeScript will not narrow
-`store.current` inside an event handler, hoist `const data = data` at the
-top of the ok-branch rather than casting.
+**Widget pattern (established in Task 5, use it for every widget):** two pieces were
+extracted so six widgets could not each reimplement them.
+
+- `snapshotStore` (`$lib/snapshot-store.svelte`) owns subscription and cleanup. A widget
+  declares `const store = snapshotStore<XData>("key")`. Never hand-roll `$state` +
+  `$effect` + `subscribeSnapshot` in a widget — the extraction exists precisely so no
+  widget can drop the unsubscribe.
+- `SnapshotGate` (`./SnapshotGate.svelte`) owns the waiting / unavailable / data branch
+  and renders its child snippet only when data exists, passing it in already unwrapped.
+  A widget wraps its markup in `<SnapshotGate widget="key" snapshot={store.current}>`
+  with a `{#snippet children(data)}` and reads `data.field` directly — so there is no
+  narrowing workaround to write, and a widget cannot forget the unavailable state.
+
+A widget with an extra domain-specific empty state (Discord's "not in a call") branches
+on it *inside* the snippet and keeps its own `Unavailable` import.
 
 **SvelteKit note:** the scaffold produced by `create-tauri-app` is SvelteKit in SPA mode
 (`adapter-static`, `export const ssr = false` in `src/routes/+layout.ts`). There is no
@@ -2525,10 +2532,9 @@ spawn_provider_loop(
 
 - [ ] **Step 9: Add the widget**
 
-If TypeScript complains that `data` may not exist inside an event handler, it is
-failing to carry the template's narrowing into the closure. Hoist `const d = data`
-into a local inside the `{:else}` block and use `d` in the handlers. The same applies to
-the Media and Discord widgets in later tasks.
+`SnapshotGate` hands the snippet its data already unwrapped, so the handlers below read
+`data.muted` directly with no narrowing workaround — that was only needed back when each
+widget branched on `store.current` itself.
 
 Create `src/lib/widgets/Audio.svelte`:
 

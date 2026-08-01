@@ -864,7 +864,7 @@ export function resolveWidget(key: string): Component<any> {
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard && npm test'
 ```
 
-Expected: PASS, 5 tests.
+Expected: PASS, 8 tests across 3 files.
 
 - [ ] **Step 6: Render the grid**
 

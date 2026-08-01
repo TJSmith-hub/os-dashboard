@@ -1,15 +1,16 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
   import { slotStyle, type WidgetSlot } from "$lib/grid";
   import { resolveWidget } from "$lib/registry";
+  import { loadLayout } from "$lib/layout-source";
 
   let slots = $state<WidgetSlot[]>([]);
   let loadError = $state<string | null>(null);
 
   $effect(() => {
-    invoke<WidgetSlot[]>("get_layout")
-      .then((l) => (slots = l))
-      .catch((e) => (loadError = String(e)));
+    loadLayout().then((result) => {
+      if (result.ok) slots = result.slots;
+      else loadError = result.error;
+    });
   });
 </script>
 
@@ -17,7 +18,7 @@
   {#if loadError}
     <p class="error">{loadError}</p>
   {:else}
-    {#each slots as slot (slot.widget + slot.x + slot.y)}
+    {#each slots as slot (`${slot.widget}-${slot.x}-${slot.y}`)}
       {@const Widget = resolveWidget(slot.widget)}
       <section class="cell" style={slotStyle(slot)}>
         <Widget widget={slot.widget} />

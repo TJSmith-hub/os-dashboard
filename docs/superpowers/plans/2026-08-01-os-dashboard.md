@@ -371,6 +371,50 @@ mod tests {
     }
 
     #[test]
+    fn a_directory_that_cannot_be_created_is_reported() {
+        let dir = tempdir().unwrap();
+        // A regular file where a parent directory is needed: create_dir_all can
+        // never succeed through it, whatever the process's privileges.
+        std::fs::write(dir.path().join("blocker"), "x").unwrap();
+        match Config::load_from(&dir.path().join("blocker").join("nested")).unwrap_err() {
+            ConfigError::Io { file, detail } => {
+                assert_eq!(file, "config.json");
+                assert!(!detail.is_empty());
+            }
+            other => panic!("expected Io, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_seed_write_failure_is_reported_rather_than_returning_a_phantom_default() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let mut perms = std::fs::metadata(dir.path()).unwrap().permissions();
+        perms.set_mode(0o555);
+        std::fs::set_permissions(dir.path(), perms).unwrap();
+
+        let result = Config::load_from(dir.path());
+
+        // Restore write permission first, or the tempdir cannot be removed.
+        let mut perms = std::fs::metadata(dir.path()).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(dir.path(), perms).unwrap();
+
+        // Every branch asserts: running as root would make the read-only
+        // directory writable, and that must fail loudly rather than pass.
+        match result {
+            Err(ConfigError::Io { file, .. }) => assert_eq!(file, "config.json"),
+            Ok(_) => panic!(
+                "a read-only config directory must not yield Ok — \
+                 is this test running as root?"
+            ),
+            Err(other) => panic!("expected Io, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn missing_layout_returns_the_default_grid() {
         let dir = tempdir().unwrap();
         let layout = Layout::load_from(dir.path()).unwrap();
@@ -569,7 +613,7 @@ pub mod config;
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard/src-tauri && cargo test config'
 ```
 
-Expected: PASS, 6 tests.
+Expected: PASS, 8 tests.
 
 - [ ] **Step 7: Expose the layout to the frontend**
 
@@ -613,7 +657,7 @@ and register the handler in the Tauri builder chain, before `.run(...)`:
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard/src-tauri && cargo test'
 ```
 
-Expected: PASS, 8 tests (2 error + 6 config).
+Expected: PASS, 10 tests (2 error + 8 config).
 
 - [ ] **Step 9: Commit**
 
@@ -1256,7 +1300,7 @@ pub mod providers;
 distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard/src-tauri && cargo test'
 ```
 
-Expected: PASS, 15 tests (2 error + 6 config + 2 backoff + 5 bus).
+Expected: PASS, 17 tests (2 error + 8 config + 2 backoff + 5 bus).
 
 - [ ] **Step 12: Write the failing mock-provider tests**
 

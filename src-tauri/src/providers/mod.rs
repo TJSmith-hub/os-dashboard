@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 pub mod mock;
+pub mod system;
 
 /// One data domain. Implementations own their OS handles and know nothing
 /// about Tauri, the bus, or each other.

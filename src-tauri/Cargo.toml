@@ -24,6 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process"] }
+sysinfo = "0.39.6"
 
 [dev-dependencies]
 tempfile = "3"

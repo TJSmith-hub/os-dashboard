@@ -671,7 +671,7 @@ git commit -m "feat: config and layout loading with defaults and get_layout comm
 ### Task 3: Grid renderer and clock widget
 
 **Files:**
-- Create: `src/lib/grid.ts`, `src/lib/registry.ts`, `src/lib/grid.test.ts`, `src/lib/registry.test.ts`, `src/lib/widgets/Clock.svelte`, `src/lib/widgets/Unavailable.svelte`
+- Create: `src/lib/grid.ts`, `src/lib/registry.ts`, `src/lib/layout-source.ts`, `src/lib/grid.test.ts`, `src/lib/registry.test.ts`, `src/lib/layout-source.test.ts`, `src/lib/widgets/Clock.svelte`, `src/lib/widgets/Unavailable.svelte`
 - Modify: `src/routes/+page.svelte`, `vite.config.js`
 - Delete: `src/lib/smoke.test.ts` (Task 1's placeholder, superseded by these real tests)
 
@@ -868,21 +868,82 @@ Expected: PASS, 5 tests.
 
 - [ ] **Step 6: Render the grid**
 
-Replace `src/routes/+page.svelte` entirely:
+The page component stays presentational: data access lives in `src/lib/layout-source.ts`,
+which turns a rejected command into a value so the failure path is unit-testable without
+mounting a component or adding a component-testing library.
+
+Create `src/lib/layout-source.ts`:
+
+```ts
+import { invoke } from "@tauri-apps/api/core";
+import type { WidgetSlot } from "./grid";
+
+export type LayoutResult =
+  | { ok: true; slots: WidgetSlot[] }
+  | { ok: false; error: string };
+
+/**
+ * Loads the grid layout from the Rust side, turning a rejected command into a
+ * value rather than an exception. `invokeFn` is injected so tests can exercise
+ * both outcomes without a Tauri host.
+ */
+export async function loadLayout(
+  invokeFn: (cmd: string) => Promise<unknown> = (cmd) => invoke(cmd),
+): Promise<LayoutResult> {
+  try {
+    return { ok: true, slots: (await invokeFn("get_layout")) as WidgetSlot[] };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+```
+
+Create `src/lib/layout-source.test.ts`:
+
+```ts
+import { describe, it, expect } from "vitest";
+import { loadLayout } from "./layout-source";
+
+describe("loadLayout", () => {
+  it("returns the slots when the command resolves", async () => {
+    const slots = [{ widget: "clock", x: 0, y: 0, w: 4, h: 2 }];
+    const result = await loadLayout(async () => slots);
+    expect(result).toEqual({ ok: true, slots });
+  });
+
+  it("reports a rejected command as an error instead of throwing", async () => {
+    const result = await loadLayout(async () => {
+      throw new Error("config.json is malformed: expected value at line 1");
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("malformed");
+  });
+
+  it("handles a non-Error rejection value", async () => {
+    const result = await loadLayout(async () => {
+      throw "plain string failure";
+    });
+    expect(result).toEqual({ ok: false, error: "plain string failure" });
+  });
+});
+```
+
+Then replace `src/routes/+page.svelte` entirely:
 
 ```svelte
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
   import { slotStyle, type WidgetSlot } from "$lib/grid";
   import { resolveWidget } from "$lib/registry";
+  import { loadLayout } from "$lib/layout-source";
 
   let slots = $state<WidgetSlot[]>([]);
   let loadError = $state<string | null>(null);
 
   $effect(() => {
-    invoke<WidgetSlot[]>("get_layout")
-      .then((l) => (slots = l))
-      .catch((e) => (loadError = String(e)));
+    loadLayout().then((result) => {
+      if (result.ok) slots = result.slots;
+      else loadError = result.error;
+    });
   });
 </script>
 
@@ -890,7 +951,8 @@ Replace `src/routes/+page.svelte` entirely:
   {#if loadError}
     <p class="error">{loadError}</p>
   {:else}
-    {#each slots as slot (slot.widget + slot.x + slot.y)}
+    <!-- Keyed with separators: "a" + 1 + 23 and "a" + 12 + 3 would collide. -->
+    {#each slots as slot (`${slot.widget}-${slot.x}-${slot.y}`)}
       {@const Widget = resolveWidget(slot.widget)}
       <section class="cell" style={slotStyle(slot)}>
         <Widget widget={slot.widget} />

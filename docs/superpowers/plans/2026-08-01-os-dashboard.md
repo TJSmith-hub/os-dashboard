@@ -1155,7 +1155,6 @@ mod tests {
     use crate::providers::Provider;
     use async_trait::async_trait;
     use serde_json::{json, Value};
-    use std::sync::Mutex;
     use std::time::Duration;
     use tokio::sync::mpsc;
 
@@ -1170,14 +1169,15 @@ mod tests {
     }
 
     /// Yields the scripted results in order, then repeats the last one.
+    /// `poll` takes `&mut self`, so no interior mutability is needed.
     struct ScriptedProvider {
-        results: Mutex<Vec<Result<Value, ProviderError>>>,
-        index: Mutex<usize>,
+        results: Vec<Result<Value, ProviderError>>,
+        index: usize,
     }
 
     impl ScriptedProvider {
         fn new(results: Vec<Result<Value, ProviderError>>) -> Self {
-            ScriptedProvider { results: Mutex::new(results), index: Mutex::new(0) }
+            ScriptedProvider { results, index: 0 }
         }
     }
 
@@ -1190,15 +1190,13 @@ mod tests {
             Duration::from_millis(10)
         }
         async fn poll(&mut self) -> Result<Value, ProviderError> {
-            let results = self.results.lock().unwrap();
-            let mut i = self.index.lock().unwrap();
-            let r = results[(*i).min(results.len() - 1)].clone();
-            *i += 1;
+            let r = self.results[self.index.min(self.results.len() - 1)].clone();
+            self.index += 1;
             r
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_successful_poll_emits_an_ok_envelope() {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let emitter = Arc::new(RecordingEmitter { tx });
@@ -1212,7 +1210,7 @@ mod tests {
         assert_eq!(envelope, SnapshotEnvelope::Ok { data: json!({"cpu": 12}) });
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_transient_failure_emits_unavailable_then_recovers() {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let emitter = Arc::new(RecordingEmitter { tx });
@@ -1230,7 +1228,7 @@ mod tests {
         assert_eq!(second, SnapshotEnvelope::Ok { data: json!({"cpu": 5}) });
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_permanent_failure_emits_once_and_stops_polling() {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let emitter = Arc::new(RecordingEmitter { tx });
@@ -1238,7 +1236,11 @@ mod tests {
             "no nvml".into(),
         ))]));
 
-        let handle = spawn_provider_loop(provider, emitter);
+        // Keep our own clone alive: the loop drops its Arc when it exits on the
+        // permanent error, and if that were the last reference `tx` would drop
+        // with it, closing the channel so the timeout below resolves instantly
+        // with Ok(None) instead of elapsing — passing for the wrong reason.
+        let handle = spawn_provider_loop(provider, Arc::clone(&emitter));
         let first = rx.recv().await.unwrap().1;
         assert_eq!(first, SnapshotEnvelope::Unavailable { message: "no nvml".into() });
 
@@ -1363,6 +1365,13 @@ distrobox enter os-dash -- bash -lc 'cd /var/home/toby/os-dashboard/src-tauri &&
 ```
 
 Expected: PASS, 17 tests (2 error + 8 config + 2 backoff + 5 bus).
+
+**Test-clock note for every later provider task:** `spawn_provider_loop` sleeps for the
+provider interval and for the backoff delay, both real durations. Any async test that
+drives the bus must use `#[tokio::test(start_paused = true)]` so tokio auto-advances the
+clock when the runtime goes idle. Without it each transient-recovery test costs a real
+second, and there are six more providers to come. `tokio`'s `test-util` dev-dependency
+is already present for this.
 
 - [ ] **Step 12: Write the failing mock-provider tests**
 

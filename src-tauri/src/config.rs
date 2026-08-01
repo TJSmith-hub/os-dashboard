@@ -92,7 +92,7 @@ impl std::fmt::Display for ConfigError {
                 write!(f, "{file} is malformed: {detail}")
             }
             ConfigError::Io { file, detail } => {
-                write!(f, "{file} read error: {detail}")
+                write!(f, "{file} could not be read or written: {detail}")
             }
         }
     }
@@ -106,6 +106,10 @@ where
     T: Serialize + for<'de> Deserialize<'de>,
 {
     let path = dir.join(name);
+    let io_err = |e: std::io::Error| ConfigError::Io {
+        file: name.to_string(),
+        detail: e.to_string(),
+    };
     match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| ConfigError::Malformed {
             file: name.to_string(),
@@ -114,25 +118,16 @@ where
         Err(e) => {
             if e.kind() == std::io::ErrorKind::NotFound {
                 // File is missing; seed it with defaults
-                std::fs::create_dir_all(dir).map_err(|err| ConfigError::Io {
-                    file: name.to_string(),
-                    detail: err.to_string(),
-                })?;
+                std::fs::create_dir_all(dir).map_err(io_err)?;
                 let text = serde_json::to_string_pretty(&default).map_err(|err| ConfigError::Io {
                     file: name.to_string(),
                     detail: err.to_string(),
                 })?;
-                std::fs::write(&path, text).map_err(|err| ConfigError::Io {
-                    file: name.to_string(),
-                    detail: err.to_string(),
-                })?;
+                std::fs::write(&path, text).map_err(io_err)?;
                 Ok(default)
             } else {
                 // Read error that is not "file not found"
-                Err(ConfigError::Io {
-                    file: name.to_string(),
-                    detail: e.to_string(),
-                })
+                Err(io_err(e))
             }
         }
     }
@@ -230,5 +225,47 @@ mod tests {
         .unwrap();
         let layout = Layout::load_from(dir.path()).unwrap();
         assert_eq!(layout.0[0].widget, "nonsense");
+    }
+
+    #[test]
+    fn a_directory_that_cannot_be_created_is_reported() {
+        let dir = tempdir().unwrap();
+        // A regular file where a parent directory is needed: create_dir_all can
+        // never succeed through it, whatever the process's privileges.
+        std::fs::write(dir.path().join("blocker"), "x").unwrap();
+        match Config::load_from(&dir.path().join("blocker").join("nested")).unwrap_err() {
+            ConfigError::Io { file, detail } => {
+                assert_eq!(file, "config.json");
+                assert!(!detail.is_empty());
+            }
+            other => panic!("expected Io, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_seed_write_failure_is_reported_rather_than_returning_a_phantom_default() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let mut perms = std::fs::metadata(dir.path()).unwrap().permissions();
+        perms.set_mode(0o555);
+        std::fs::set_permissions(dir.path(), perms).unwrap();
+
+        let result = Config::load_from(dir.path());
+
+        // Restore write permission first, or the tempdir cannot be removed.
+        let mut perms = std::fs::metadata(dir.path()).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(dir.path(), perms).unwrap();
+
+        match result {
+            Err(ConfigError::Io { file, .. }) => assert_eq!(file, "config.json"),
+            Ok(_) => panic!(
+                "a read-only config directory must not yield Ok — \
+                 is this test running as root?"
+            ),
+            Err(other) => panic!("expected Io, got {other:?}"),
+        }
     }
 }

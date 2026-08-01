@@ -681,7 +681,7 @@ component. A widget declares `const store = snapshotStore<XData>("key")` and bra
 `store.current` being null / `"unavailable"` / ok. Do not hand-roll `$state` +
 `$effect` + `subscribeSnapshot` in a widget — that boilerplate was extracted precisely so
 six widgets could not each drop the unsubscribe. If TypeScript will not narrow
-`store.current` inside an event handler, hoist `const data = store.current.data` at the
+`store.current` inside an event handler, hoist `const data = data` at the
 top of the ok-branch rather than casting.
 
 **SvelteKit note:** the scaffold produced by `create-tauri-app` is SvelteKit in SPA mode
@@ -1816,7 +1816,7 @@ Create `src/lib/widgets/System.svelte`:
 ```svelte
 <script lang="ts">
   import { snapshotStore } from "$lib/snapshot-store.svelte";
-  import Unavailable from "./Unavailable.svelte";
+  import SnapshotGate from "./SnapshotGate.svelte";
 
   type SystemData = {
     cpu_percent: number;
@@ -1831,24 +1831,22 @@ Create `src/lib/widgets/System.svelte`:
   const gib = (b: number) => (b / 1024 ** 3).toFixed(1);
 </script>
 
-{#if !store.current}
-  <Unavailable widget="system" message="waiting…" />
-{:else if store.current.status === "unavailable"}
-  <Unavailable widget="system" message={store.current.message} />
-{:else}
-  <div class="system">
-    <div class="row"><span>CPU</span><b>{store.current.data.cpu_percent.toFixed(0)}%</b></div>
-    <div class="row">
-      <span>RAM</span>
-      <b>{gib(store.current.data.mem_used_bytes)} / {gib(store.current.data.mem_total_bytes)} GiB</b>
+<SnapshotGate widget="system" snapshot={store.current}>
+  {#snippet children(data)}
+    <div class="system">
+      <div class="row"><span>CPU</span><b>{data.cpu_percent.toFixed(0)}%</b></div>
+      <div class="row">
+        <span>RAM</span>
+        <b>{gib(data.mem_used_bytes)} / {gib(data.mem_total_bytes)} GiB</b>
+      </div>
+      <div class="cores">
+        {#each data.per_core as core}
+          <i class="core" style="height: {Math.max(2, core)}%"></i>
+        {/each}
+      </div>
     </div>
-    <div class="cores">
-      {#each store.current.data.per_core as core}
-        <i class="core" style="height: {Math.max(2, core)}%"></i>
-      {/each}
-    </div>
-  </div>
-{/if}
+  {/snippet}
+</SnapshotGate>
 
 <style>
   .system { display: flex; flex-direction: column; gap: 0.4rem; height: 100%; }
@@ -2086,7 +2084,7 @@ Create `src/lib/widgets/Gpu.svelte`:
 ```svelte
 <script lang="ts">
   import { snapshotStore } from "$lib/snapshot-store.svelte";
-  import Unavailable from "./Unavailable.svelte";
+  import SnapshotGate from "./SnapshotGate.svelte";
 
   type GpuData = {
     name: string;
@@ -2103,22 +2101,20 @@ Create `src/lib/widgets/Gpu.svelte`:
   const gib = (b: number) => (b / 1024 ** 3).toFixed(1);
 </script>
 
-{#if !store.current}
-  <Unavailable widget="gpu" message="waiting…" />
-{:else if store.current.status === "unavailable"}
-  <Unavailable widget="gpu" message={store.current.message} />
-{:else}
-  <div class="gpu">
-    <div class="name">{store.current.data.name}</div>
-    <div class="row"><span>Load</span><b>{store.current.data.gpu_percent}%</b></div>
-    <div class="row">
-      <span>VRAM</span>
-      <b>{gib(store.current.data.vram_used_bytes)} / {gib(store.current.data.vram_total_bytes)} GiB</b>
+<SnapshotGate widget="gpu" snapshot={store.current}>
+  {#snippet children(data)}
+    <div class="gpu">
+      <div class="name">{data.name}</div>
+      <div class="row"><span>Load</span><b>{data.gpu_percent}%</b></div>
+      <div class="row">
+        <span>VRAM</span>
+        <b>{gib(data.vram_used_bytes)} / {gib(data.vram_total_bytes)} GiB</b>
+      </div>
+      <div class="row"><span>Temp</span><b>{data.temp_c}°C</b></div>
+      <div class="row"><span>Power</span><b>{data.power_watts.toFixed(0)} W</b></div>
     </div>
-    <div class="row"><span>Temp</span><b>{store.current.data.temp_c}°C</b></div>
-    <div class="row"><span>Power</span><b>{store.current.data.power_watts.toFixed(0)} W</b></div>
-  </div>
-{/if}
+  {/snippet}
+</SnapshotGate>
 
 <style>
   .gpu { display: flex; flex-direction: column; gap: 0.3rem; height: 100%; }
@@ -2529,8 +2525,8 @@ spawn_provider_loop(
 
 - [ ] **Step 9: Add the widget**
 
-If TypeScript complains that `store.current.data` may not exist inside an event handler, it is
-failing to carry the template's narrowing into the closure. Hoist `const d = store.current.data`
+If TypeScript complains that `data` may not exist inside an event handler, it is
+failing to carry the template's narrowing into the closure. Hoist `const d = data`
 into a local inside the `{:else}` block and use `d` in the handlers. The same applies to
 the Media and Discord widgets in later tasks.
 
@@ -2540,7 +2536,7 @@ Create `src/lib/widgets/Audio.svelte`:
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { snapshotStore } from "$lib/snapshot-store.svelte";
-  import Unavailable from "./Unavailable.svelte";
+  import SnapshotGate from "./SnapshotGate.svelte";
 
   type SinkInfo = { name: string; description: string };
   type AudioData = {
@@ -2568,29 +2564,28 @@ Create `src/lib/widgets/Audio.svelte`:
   }
 </script>
 
-{#if !store.current}
-  <Unavailable widget="audio" message="waiting…" />
-{:else if store.current.status === "unavailable"}
-  <Unavailable widget="audio" message={store.current.message} />
-{:else}
-  <div class="audio">
-    <div class="row">
-      <button onclick={() => toggleMute(store.current.data.muted)}>
-        {store.current.data.muted ? "🔇" : "🔊"}
-      </button>
-      <input
-        type="range" min="0" max="100"
-        value={Math.round(store.current.data.volume * 100)}
-        oninput={onVolume}
-      />
-      <b>{Math.round(store.current.data.volume * 100)}%</b>
-    </div>
-    <select value={store.current.data.default_sink} onchange={chooseSink}>
-      {#each store.current.data.sinks as sink}
-        <option value={sink.name}>{sink.description}</option>
-      {/each}
-    </select>
-    {#if actionError}<p class="err">{actionError}</p>{/if}
+<SnapshotGate widget="audio" snapshot={store.current}>
+  {#snippet children(data)}
+    <div class="audio">
+      <div class="row">
+        <button onclick={() => toggleMute(data.muted)}>
+          {data.muted ? "🔇" : "🔊"}
+        </button>
+        <input
+          type="range" min="0" max="100"
+          value={Math.round(data.volume * 100)}
+          oninput={onVolume}
+        />
+        <b>{Math.round(data.volume * 100)}%</b>
+      </div>
+      <select value={data.default_sink} onchange={chooseSink}>
+        {#each data.sinks as sink}
+          <option value={sink.name}>{sink.description}</option>
+        {/each}
+      </select>
+      {#if actionError}<p class="err">{actionError}</p>
+  {/snippet}
+</SnapshotGate>
   </div>
 {/if}
 
@@ -3086,7 +3081,7 @@ Create `src/lib/widgets/Media.svelte`:
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { snapshotStore } from "$lib/snapshot-store.svelte";
-  import Unavailable from "./Unavailable.svelte";
+  import SnapshotGate from "./SnapshotGate.svelte";
 
   type MediaData = {
     player: string;
@@ -3105,27 +3100,26 @@ Create `src/lib/widgets/Media.svelte`:
     d.length_secs > 0 ? (d.position_secs / d.length_secs) * 100 : 0;
 </script>
 
-{#if !store.current}
-  <Unavailable widget="media" message="waiting…" />
-{:else if store.current.status === "unavailable"}
-  <Unavailable widget="media" message={store.current.message} />
-{:else}
-  <div class="media">
-    <div class="top">
-      {#if store.current.data.art_url}
-        <img class="art" src={store.current.data.art_url} alt="" />
-      {/if}
+<SnapshotGate widget="media" snapshot={store.current}>
+  {#snippet children(data)}
+    <div class="media">
+      <div class="top">
+        {#if data.art_url}
+          <img class="art" src={data.art_url} alt="" />
+      
+  {/snippet}
+</SnapshotGate>
       <div class="meta">
-        <div class="title">{store.current.data.title || "Nothing playing"}</div>
-        <div class="artist">{store.current.data.artist}</div>
-        <div class="player">{store.current.data.player}</div>
+        <div class="title">{data.title || "Nothing playing"}</div>
+        <div class="artist">{data.artist}</div>
+        <div class="player">{data.player}</div>
       </div>
     </div>
-    <div class="bar"><i style="width: {progress(store.current.data)}%"></i></div>
+    <div class="bar"><i style="width: {progress(data)}%"></i></div>
     <div class="controls">
       <button onclick={() => invoke("media_prev")}>⏮</button>
       <button onclick={() => invoke("media_play_pause")}>
-        {store.current.data.status === "Playing" ? "⏸" : "▶"}
+        {data.status === "Playing" ? "⏸" : "▶"}
       </button>
       <button onclick={() => invoke("media_next")}>⏭</button>
     </div>
@@ -3533,7 +3527,7 @@ Create `src/lib/widgets/Weather.svelte`:
 ```svelte
 <script lang="ts">
   import { snapshotStore } from "$lib/snapshot-store.svelte";
-  import Unavailable from "./Unavailable.svelte";
+  import SnapshotGate from "./SnapshotGate.svelte";
 
   type DailyEntry = { date: string; min: number; max: number; code: number; label: string };
   type WeatherData = {
@@ -3553,31 +3547,29 @@ Create `src/lib/widgets/Weather.svelte`:
     new Date(iso).toLocaleDateString([], { weekday: "short" });
 </script>
 
-{#if !store.current}
-  <Unavailable widget="weather" message="waiting…" />
-{:else if store.current.status === "unavailable"}
-  <Unavailable widget="weather" message={store.current.message} />
-{:else}
-  <div class="weather">
-    <div class="now">
-      <span class="temp">{store.current.data.temp.toFixed(0)}{store.current.data.unit}</span>
-      <span class="label">{store.current.data.label}</span>
+<SnapshotGate widget="weather" snapshot={store.current}>
+  {#snippet children(data)}
+    <div class="weather">
+      <div class="now">
+        <span class="temp">{data.temp.toFixed(0)}{data.unit}</span>
+        <span class="label">{data.label}</span>
+      </div>
+      <div class="detail">
+        feels {data.feels_like.toFixed(0)}{data.unit} · {data.humidity}% ·
+        {data.wind.toFixed(0)} km/h
+      </div>
+      <div class="days">
+        {#each data.daily as d}
+          <div class="day">
+            <span>{dayName(d.date)}</span>
+            <b>{d.max.toFixed(0)}°</b>
+            <span class="min">{d.min.toFixed(0)}°</span>
+          </div>
+        {/each}
+      </div>
     </div>
-    <div class="detail">
-      feels {store.current.data.feels_like.toFixed(0)}{store.current.data.unit} · {store.current.data.humidity}% ·
-      {store.current.data.wind.toFixed(0)} km/h
-    </div>
-    <div class="days">
-      {#each store.current.data.daily as d}
-        <div class="day">
-          <span>{dayName(d.date)}</span>
-          <b>{d.max.toFixed(0)}°</b>
-          <span class="min">{d.min.toFixed(0)}°</span>
-        </div>
-      {/each}
-    </div>
-  </div>
-{/if}
+  {/snippet}
+</SnapshotGate>
 
 <style>
   .weather { display: flex; flex-direction: column; gap: 0.3rem; height: 100%; }
@@ -4555,6 +4547,7 @@ Create `src/lib/widgets/Discord.svelte`:
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { snapshotStore } from "$lib/snapshot-store.svelte";
+  import SnapshotGate from "./SnapshotGate.svelte";
   import Unavailable from "./Unavailable.svelte";
 
   type Participant = {
@@ -4580,31 +4573,34 @@ Create `src/lib/widgets/Discord.svelte`:
     invoke(cmd, arg).catch((e) => (actionError = String(e)));
 </script>
 
-{#if !store.current}
-  <Unavailable widget="discord" message="waiting…" />
-{:else if store.current.status === "unavailable"}
-  <Unavailable widget="discord" message={store.current.message} />
-{:else if !store.current.data.connected}
-  <Unavailable widget="discord" message="not in a call" />
-{:else}
-  <div class="discord">
-    <div class="head">
-      <span class="channel">{store.current.data.channel}</span>
-      <span class="actions">
-        <button class:on={store.current.data.self_mute}
-          onclick={() => act("discord_toggle_mute", { muted: !store.current.data.self_mute })}>
-          {store.current.data.self_mute ? "🔇" : "🎤"}
-        </button>
-        <button class:on={store.current.data.self_deaf}
-          onclick={() => act("discord_toggle_deafen", { deafened: !store.current.data.self_deaf })}>
-          {store.current.data.self_deaf ? "🔕" : "🎧"}
-        </button>
-      </span>
-    </div>
-    <ul class="people">
-      {#each store.current.data.participants as p (p.id)}
-        <li class:speaking={p.speaking}>
-          {#if p.avatar_url}<img src={p.avatar_url} alt="" />{/if}
+<SnapshotGate widget="discord" snapshot={store.current}>
+  {#snippet children(data)}
+    <!-- The gate covers waiting and unavailable; "connected" is Discord-specific,
+         so this widget still branches on it and keeps its Unavailable import. -->
+    {#if !data.connected}
+      <Unavailable widget="discord" message="not in a call" />
+    {:else}
+      <div class="discord">
+        <div class="head">
+          <span class="channel">{data.channel}</span>
+          <span class="actions">
+            <button class:on={data.self_mute}
+              onclick={() => act("discord_toggle_mute", { muted: !data.self_mute })}>
+              {data.self_mute ? "🔇" : "🎤"}
+            </button>
+            <button class:on={data.self_deaf}
+              onclick={() => act("discord_toggle_deafen", { deafened: !data.self_deaf })}>
+              {data.self_deaf ? "🔕" : "🎧"}
+            </button>
+          </span>
+        </div>
+        <ul class="people">
+          {#each data.participants as p (p.id)}
+            <li class:speaking={p.speaking}>
+              {#if p.avatar_url}<img src={p.avatar_url} alt="" />
+    {/if}
+  {/snippet}
+</SnapshotGate>
           <span class="name">{p.name}</span>
           {#if p.muted}<span class="badge">muted</span>{/if}
           {#if p.deafened}<span class="badge">deaf</span>{/if}

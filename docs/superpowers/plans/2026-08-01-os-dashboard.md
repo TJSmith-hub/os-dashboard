@@ -675,6 +675,15 @@ git commit -m "feat: config and layout loading with defaults and get_layout comm
 - Modify: `src/routes/+page.svelte`, `vite.config.js`
 - Delete: `src/lib/smoke.test.ts` (Task 1's placeholder, superseded by these real tests)
 
+**Widget pattern (established in Task 5, use it for every widget):** subscription and
+cleanup live in `snapshotStore` from `$lib/snapshot-store.svelte`, not inline in each
+component. A widget declares `const store = snapshotStore<XData>("key")` and branches on
+`store.current` being null / `"unavailable"` / ok. Do not hand-roll `$state` +
+`$effect` + `subscribeSnapshot` in a widget — that boilerplate was extracted precisely so
+six widgets could not each drop the unsubscribe. If TypeScript will not narrow
+`store.current` inside an event handler, hoist `const data = store.current.data` at the
+top of the ok-branch rather than casting.
+
 **SvelteKit note:** the scaffold produced by `create-tauri-app` is SvelteKit in SPA mode
 (`adapter-static`, `export const ssr = false` in `src/routes/+layout.ts`). There is no
 `src/App.svelte`; the root page is `src/routes/+page.svelte`. Use the `$lib` alias
@@ -1806,7 +1815,7 @@ Create `src/lib/widgets/System.svelte`:
 
 ```svelte
 <script lang="ts">
-  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
+  import { snapshotStore } from "$lib/snapshot-store.svelte";
   import Unavailable from "./Unavailable.svelte";
 
   type SystemData = {
@@ -1817,29 +1826,24 @@ Create `src/lib/widgets/System.svelte`:
     uptime_secs: number;
   };
 
-  let snap = $state<Snapshot<SystemData> | null>(null);
-
-  $effect(() => {
-    const un = subscribeSnapshot<SystemData>("system", (s) => (snap = s));
-    return () => { un.then((f) => f()); };
-  });
+  const store = snapshotStore<SystemData>("system");
 
   const gib = (b: number) => (b / 1024 ** 3).toFixed(1);
 </script>
 
-{#if !snap}
+{#if !store.current}
   <Unavailable widget="system" message="waiting…" />
-{:else if snap.status === "unavailable"}
-  <Unavailable widget="system" message={snap.message} />
+{:else if store.current.status === "unavailable"}
+  <Unavailable widget="system" message={store.current.message} />
 {:else}
   <div class="system">
-    <div class="row"><span>CPU</span><b>{snap.data.cpu_percent.toFixed(0)}%</b></div>
+    <div class="row"><span>CPU</span><b>{store.current.data.cpu_percent.toFixed(0)}%</b></div>
     <div class="row">
       <span>RAM</span>
-      <b>{gib(snap.data.mem_used_bytes)} / {gib(snap.data.mem_total_bytes)} GiB</b>
+      <b>{gib(store.current.data.mem_used_bytes)} / {gib(store.current.data.mem_total_bytes)} GiB</b>
     </div>
     <div class="cores">
-      {#each snap.data.per_core as core}
+      {#each store.current.data.per_core as core}
         <i class="core" style="height: {Math.max(2, core)}%"></i>
       {/each}
     </div>
@@ -2081,7 +2085,7 @@ Create `src/lib/widgets/Gpu.svelte`:
 
 ```svelte
 <script lang="ts">
-  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
+  import { snapshotStore } from "$lib/snapshot-store.svelte";
   import Unavailable from "./Unavailable.svelte";
 
   type GpuData = {
@@ -2094,30 +2098,25 @@ Create `src/lib/widgets/Gpu.svelte`:
     power_watts: number;
   };
 
-  let snap = $state<Snapshot<GpuData> | null>(null);
-
-  $effect(() => {
-    const un = subscribeSnapshot<GpuData>("gpu", (s) => (snap = s));
-    return () => { un.then((f) => f()); };
-  });
+  const store = snapshotStore<GpuData>("gpu");
 
   const gib = (b: number) => (b / 1024 ** 3).toFixed(1);
 </script>
 
-{#if !snap}
+{#if !store.current}
   <Unavailable widget="gpu" message="waiting…" />
-{:else if snap.status === "unavailable"}
-  <Unavailable widget="gpu" message={snap.message} />
+{:else if store.current.status === "unavailable"}
+  <Unavailable widget="gpu" message={store.current.message} />
 {:else}
   <div class="gpu">
-    <div class="name">{snap.data.name}</div>
-    <div class="row"><span>Load</span><b>{snap.data.gpu_percent}%</b></div>
+    <div class="name">{store.current.data.name}</div>
+    <div class="row"><span>Load</span><b>{store.current.data.gpu_percent}%</b></div>
     <div class="row">
       <span>VRAM</span>
-      <b>{gib(snap.data.vram_used_bytes)} / {gib(snap.data.vram_total_bytes)} GiB</b>
+      <b>{gib(store.current.data.vram_used_bytes)} / {gib(store.current.data.vram_total_bytes)} GiB</b>
     </div>
-    <div class="row"><span>Temp</span><b>{snap.data.temp_c}°C</b></div>
-    <div class="row"><span>Power</span><b>{snap.data.power_watts.toFixed(0)} W</b></div>
+    <div class="row"><span>Temp</span><b>{store.current.data.temp_c}°C</b></div>
+    <div class="row"><span>Power</span><b>{store.current.data.power_watts.toFixed(0)} W</b></div>
   </div>
 {/if}
 
@@ -2530,8 +2529,8 @@ spawn_provider_loop(
 
 - [ ] **Step 9: Add the widget**
 
-If TypeScript complains that `snap.data` may not exist inside an event handler, it is
-failing to carry the template's narrowing into the closure. Hoist `const d = snap.data`
+If TypeScript complains that `store.current.data` may not exist inside an event handler, it is
+failing to carry the template's narrowing into the closure. Hoist `const d = store.current.data`
 into a local inside the `{:else}` block and use `d` in the handlers. The same applies to
 the Media and Discord widgets in later tasks.
 
@@ -2540,7 +2539,7 @@ Create `src/lib/widgets/Audio.svelte`:
 ```svelte
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
+  import { snapshotStore } from "$lib/snapshot-store.svelte";
   import Unavailable from "./Unavailable.svelte";
 
   type SinkInfo = { name: string; description: string };
@@ -2551,13 +2550,8 @@ Create `src/lib/widgets/Audio.svelte`:
     sinks: SinkInfo[];
   };
 
-  let snap = $state<Snapshot<AudioData> | null>(null);
+  const store = snapshotStore<AudioData>("audio");
   let actionError = $state<string | null>(null);
-
-  $effect(() => {
-    const un = subscribeSnapshot<AudioData>("audio", (s) => (snap = s));
-    return () => { un.then((f) => f()); };
-  });
 
   function onVolume(e: Event) {
     const level = Number((e.target as HTMLInputElement).value) / 100;
@@ -2574,25 +2568,25 @@ Create `src/lib/widgets/Audio.svelte`:
   }
 </script>
 
-{#if !snap}
+{#if !store.current}
   <Unavailable widget="audio" message="waiting…" />
-{:else if snap.status === "unavailable"}
-  <Unavailable widget="audio" message={snap.message} />
+{:else if store.current.status === "unavailable"}
+  <Unavailable widget="audio" message={store.current.message} />
 {:else}
   <div class="audio">
     <div class="row">
-      <button onclick={() => toggleMute(snap.data.muted)}>
-        {snap.data.muted ? "🔇" : "🔊"}
+      <button onclick={() => toggleMute(store.current.data.muted)}>
+        {store.current.data.muted ? "🔇" : "🔊"}
       </button>
       <input
         type="range" min="0" max="100"
-        value={Math.round(snap.data.volume * 100)}
+        value={Math.round(store.current.data.volume * 100)}
         oninput={onVolume}
       />
-      <b>{Math.round(snap.data.volume * 100)}%</b>
+      <b>{Math.round(store.current.data.volume * 100)}%</b>
     </div>
-    <select value={snap.data.default_sink} onchange={chooseSink}>
-      {#each snap.data.sinks as sink}
+    <select value={store.current.data.default_sink} onchange={chooseSink}>
+      {#each store.current.data.sinks as sink}
         <option value={sink.name}>{sink.description}</option>
       {/each}
     </select>
@@ -3091,7 +3085,7 @@ Create `src/lib/widgets/Media.svelte`:
 ```svelte
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
+  import { snapshotStore } from "$lib/snapshot-store.svelte";
   import Unavailable from "./Unavailable.svelte";
 
   type MediaData = {
@@ -3105,38 +3099,33 @@ Create `src/lib/widgets/Media.svelte`:
     length_secs: number;
   };
 
-  let snap = $state<Snapshot<MediaData> | null>(null);
-
-  $effect(() => {
-    const un = subscribeSnapshot<MediaData>("media", (s) => (snap = s));
-    return () => { un.then((f) => f()); };
-  });
+  const store = snapshotStore<MediaData>("media");
 
   const progress = (d: MediaData) =>
     d.length_secs > 0 ? (d.position_secs / d.length_secs) * 100 : 0;
 </script>
 
-{#if !snap}
+{#if !store.current}
   <Unavailable widget="media" message="waiting…" />
-{:else if snap.status === "unavailable"}
-  <Unavailable widget="media" message={snap.message} />
+{:else if store.current.status === "unavailable"}
+  <Unavailable widget="media" message={store.current.message} />
 {:else}
   <div class="media">
     <div class="top">
-      {#if snap.data.art_url}
-        <img class="art" src={snap.data.art_url} alt="" />
+      {#if store.current.data.art_url}
+        <img class="art" src={store.current.data.art_url} alt="" />
       {/if}
       <div class="meta">
-        <div class="title">{snap.data.title || "Nothing playing"}</div>
-        <div class="artist">{snap.data.artist}</div>
-        <div class="player">{snap.data.player}</div>
+        <div class="title">{store.current.data.title || "Nothing playing"}</div>
+        <div class="artist">{store.current.data.artist}</div>
+        <div class="player">{store.current.data.player}</div>
       </div>
     </div>
-    <div class="bar"><i style="width: {progress(snap.data)}%"></i></div>
+    <div class="bar"><i style="width: {progress(store.current.data)}%"></i></div>
     <div class="controls">
       <button onclick={() => invoke("media_prev")}>⏮</button>
       <button onclick={() => invoke("media_play_pause")}>
-        {snap.data.status === "Playing" ? "⏸" : "▶"}
+        {store.current.data.status === "Playing" ? "⏸" : "▶"}
       </button>
       <button onclick={() => invoke("media_next")}>⏭</button>
     </div>
@@ -3543,7 +3532,7 @@ Create `src/lib/widgets/Weather.svelte`:
 
 ```svelte
 <script lang="ts">
-  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
+  import { snapshotStore } from "$lib/snapshot-store.svelte";
   import Unavailable from "./Unavailable.svelte";
 
   type DailyEntry = { date: string; min: number; max: number; code: number; label: string };
@@ -3558,33 +3547,28 @@ Create `src/lib/widgets/Weather.svelte`:
     daily: DailyEntry[];
   };
 
-  let snap = $state<Snapshot<WeatherData> | null>(null);
-
-  $effect(() => {
-    const un = subscribeSnapshot<WeatherData>("weather", (s) => (snap = s));
-    return () => { un.then((f) => f()); };
-  });
+  const store = snapshotStore<WeatherData>("weather");
 
   const dayName = (iso: string) =>
     new Date(iso).toLocaleDateString([], { weekday: "short" });
 </script>
 
-{#if !snap}
+{#if !store.current}
   <Unavailable widget="weather" message="waiting…" />
-{:else if snap.status === "unavailable"}
-  <Unavailable widget="weather" message={snap.message} />
+{:else if store.current.status === "unavailable"}
+  <Unavailable widget="weather" message={store.current.message} />
 {:else}
   <div class="weather">
     <div class="now">
-      <span class="temp">{snap.data.temp.toFixed(0)}{snap.data.unit}</span>
-      <span class="label">{snap.data.label}</span>
+      <span class="temp">{store.current.data.temp.toFixed(0)}{store.current.data.unit}</span>
+      <span class="label">{store.current.data.label}</span>
     </div>
     <div class="detail">
-      feels {snap.data.feels_like.toFixed(0)}{snap.data.unit} · {snap.data.humidity}% ·
-      {snap.data.wind.toFixed(0)} km/h
+      feels {store.current.data.feels_like.toFixed(0)}{store.current.data.unit} · {store.current.data.humidity}% ·
+      {store.current.data.wind.toFixed(0)} km/h
     </div>
     <div class="days">
-      {#each snap.data.daily as d}
+      {#each store.current.data.daily as d}
         <div class="day">
           <span>{dayName(d.date)}</span>
           <b>{d.max.toFixed(0)}°</b>
@@ -4570,7 +4554,7 @@ Create `src/lib/widgets/Discord.svelte`:
 ```svelte
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { subscribeSnapshot, type Snapshot } from "$lib/snapshots";
+  import { snapshotStore } from "$lib/snapshot-store.svelte";
   import Unavailable from "./Unavailable.svelte";
 
   type Participant = {
@@ -4589,41 +4573,36 @@ Create `src/lib/widgets/Discord.svelte`:
     participants: Participant[];
   };
 
-  let snap = $state<Snapshot<DiscordData> | null>(null);
+  const store = snapshotStore<DiscordData>("discord");
   let actionError = $state<string | null>(null);
-
-  $effect(() => {
-    const un = subscribeSnapshot<DiscordData>("discord", (s) => (snap = s));
-    return () => { un.then((f) => f()); };
-  });
 
   const act = (cmd: string, arg: Record<string, boolean>) =>
     invoke(cmd, arg).catch((e) => (actionError = String(e)));
 </script>
 
-{#if !snap}
+{#if !store.current}
   <Unavailable widget="discord" message="waiting…" />
-{:else if snap.status === "unavailable"}
-  <Unavailable widget="discord" message={snap.message} />
-{:else if !snap.data.connected}
+{:else if store.current.status === "unavailable"}
+  <Unavailable widget="discord" message={store.current.message} />
+{:else if !store.current.data.connected}
   <Unavailable widget="discord" message="not in a call" />
 {:else}
   <div class="discord">
     <div class="head">
-      <span class="channel">{snap.data.channel}</span>
+      <span class="channel">{store.current.data.channel}</span>
       <span class="actions">
-        <button class:on={snap.data.self_mute}
-          onclick={() => act("discord_toggle_mute", { muted: !snap.data.self_mute })}>
-          {snap.data.self_mute ? "🔇" : "🎤"}
+        <button class:on={store.current.data.self_mute}
+          onclick={() => act("discord_toggle_mute", { muted: !store.current.data.self_mute })}>
+          {store.current.data.self_mute ? "🔇" : "🎤"}
         </button>
-        <button class:on={snap.data.self_deaf}
-          onclick={() => act("discord_toggle_deafen", { deafened: !snap.data.self_deaf })}>
-          {snap.data.self_deaf ? "🔕" : "🎧"}
+        <button class:on={store.current.data.self_deaf}
+          onclick={() => act("discord_toggle_deafen", { deafened: !store.current.data.self_deaf })}>
+          {store.current.data.self_deaf ? "🔕" : "🎧"}
         </button>
       </span>
     </div>
     <ul class="people">
-      {#each snap.data.participants as p (p.id)}
+      {#each store.current.data.participants as p (p.id)}
         <li class:speaking={p.speaking}>
           {#if p.avatar_url}<img src={p.avatar_url} alt="" />{/if}
           <span class="name">{p.name}</span>
